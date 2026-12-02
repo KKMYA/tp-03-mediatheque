@@ -94,3 +94,56 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: '1'
+
+  tests-api:
+    needs: tests-unitaires
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Construire l'API
+        run: ./mvnw -B package -DskipTests
+
+      - name: Démarrer l'API
+        run: java -jar target/mediatheque-api.jar > api.log 2>&1 &
+
+      - name: Attendre /health
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:8080/health > health-response.json; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "L'API n'a pas répondu sur /health dans les 60 secondes"
+          cat api.log
+          exit 1
+
+      - name: Installer Hurl 8.1.0
+        run: |
+          curl -fsSLO https://github.com/Orange-OpenSource/hurl/releases/download/8.1.0/hurl_8.1.0_amd64.deb
+          sudo dpkg -i hurl_8.1.0_amd64.deb
+
+      - name: Tests API Hurl
+        run: |
+          mkdir -p hurl-reports/html
+          hurl --test --variable base=http://localhost:8080 \
+            --report-junit hurl-reports/junit.xml \
+            --report-html hurl-reports/html \
+            tests-api/
+
+      - name: Journaux de l'API en cas d'échec
+        if: failure()
+        run: cat api.log
+
+      - name: Rapports Hurl
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: rapports-hurl
+          path: hurl-reports/
